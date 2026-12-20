@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import importlib
+import json
 import logging
+import math
 import os
 import sys
 import time
@@ -18,7 +20,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LIB_DIR = os.path.join(BASE_DIR, 'e-Paper', 'RaspberryPi_JetsonNano', 'python', 'lib')
 FONT_PATH = os.path.join(BASE_DIR, 'e-Paper', 'RaspberryPi_JetsonNano', 'python', 'pic', 'Font.ttc')
 
-FSI_CSV_PATH = '/tmp/fsi.csv'
+FSI_JSON_PATH = '/tmp/fsi.json'
 
 if LIB_DIR not in sys.path:
     sys.path.insert(0, LIB_DIR)
@@ -90,21 +92,39 @@ def get_daily_change(symbol):
 
 
 def read_fsi():
-    if not os.path.isfile(FSI_CSV_PATH):
-        logger.info("FSI file %s not available", FSI_CSV_PATH)
+    if not os.path.isfile(FSI_JSON_PATH):
+        logger.info("FSI file %s not available", FSI_JSON_PATH)
         return None
     try:
-        df = pd.read_csv(FSI_CSV_PATH)
-        if df.empty:
-            logger.warning("FSI file %s has no data rows", FSI_CSV_PATH)
+        with open(FSI_JSON_PATH, encoding='utf-8') as f:
+            data = json.load(f)
+        observations = data.get('observations') if isinstance(data, dict) else None
+        if not isinstance(observations, list) or not observations:
+            error_msg = data.get('error_message') if isinstance(data, dict) else None
+            if error_msg:
+                logger.warning("FSI file %s has no observations: %s", FSI_JSON_PATH, error_msg)
+            else:
+                logger.warning("FSI file %s has no observations", FSI_JSON_PATH)
             return None
-        value = df['STLFSI4'].iloc[-1]
-        if pd.isna(value):
-            logger.warning("Last FSI entry in %s is empty", FSI_CSV_PATH)
-            return None
-        return value
+        entries = sorted(
+            (obs for obs in observations if isinstance(obs, dict)),
+            key=lambda obs: str(obs.get('date', '')),
+            reverse=True,
+        )
+        for obs in entries:
+            raw = obs.get('value')
+            if raw is None:
+                continue
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(val):
+                return val
+        logger.warning("No valid FSI observation found in %s", FSI_JSON_PATH)
+        return None
     except Exception as e:
-        logger.error("Error reading FSI from %s: %s", FSI_CSV_PATH, e)
+        logger.error("Error reading FSI from %s: %s", FSI_JSON_PATH, e)
         return None
 
 
